@@ -1,0 +1,26 @@
+DJI Goggles USB Output for OBS - macOS (Apple Silicon and Intel)
+
+Install
+  1. Right-click "Install.command" and choose Open (then Open again).
+     It copies dji-goggles.plugin to
+     ~/Library/Application Support/obs-studio/plugins/
+     and clears the download quarantine so OBS can load it.
+  2. Restart OBS. The Tools menu now has "DJI Goggles: Start / Stop".
+
+  Manual install instead: copy dji-goggles.plugin into the folder above, then run
+    xattr -dr com.apple.quarantine ~/Library/Application\ Support/obs-studio/plugins/dji-goggles.plugin
+
+Use
+  - OBS Settings > Video: 1920x1080, 60 FPS.
+  - Connect DJI Goggles 2 / Integra with a USB-A (Mac) to USB-C (goggles) data
+    cable. USB-C to USB-C does not work. On Macs with only USB-C ports, use a
+    USB-C to USB-A adapter or hub plus a USB-A to USB-C cable.
+  - On the goggles: More > DJI Virtual Flight.
+  - OBS: Tools > DJI Goggles: Start / Stop. Progress is in the OBS log.
+  - If macOS asks whether to allow the accessory to connect, choose Allow.
+
+goggles-send (optional command-line sender, no OBS needed)
+  ffmpeg ... -f h264 - | ./goggles-send      (see README.md)
+  ./goggles-send --probe                    (is the goggles' USB visible?)
+
+Goggles 3 / N3 are not supported (DJI removed this USB input on them).

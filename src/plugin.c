@@ -8,16 +8,25 @@
  *   H.264 encoder tuned for the goggles (independent of Stream/Record).
  * - Settings live in <OBS config>/plugin_config/dji-goggles/config.json.
  */
+#include <sys/stat.h> /* before util/platform.h, which declares os_stat(struct stat *) */
+
 #include <obs-module.h>
 #include <obs-frontend-api.h>
 #include <util/platform.h>
 #include <util/dstr.h>
-#include <util/threading.h>
+/* not util/threading.h: its Windows half needs MSVC intrinsics MinGW lacks */
+#include <pthread.h>
 
-#include <spawn.h>
-#include <sys/wait.h>
 #include <stdlib.h>
 #include <string.h>
+
+#ifdef _WIN32
+#include <windows.h>
+#include <shellapi.h>
+#else
+#include <spawn.h>
+#include <sys/wait.h>
+#endif
 
 #include "goggles.h"
 #include "h264.h"
@@ -25,15 +34,17 @@
 OBS_DECLARE_MODULE()
 
 #define PLUGIN_NAME "dji-goggles"
+#ifndef PLUGIN_VERSION
 #define PLUGIN_VERSION "1.0.0"
+#endif
 #define OUTPUT_ID "dji_goggles_output"
 
 #define plog(level, fmt, ...) blog(level, "[" PLUGIN_NAME "] " fmt, ##__VA_ARGS__)
 
-#ifdef __APPLE__
+#if defined(__APPLE__)
 #include <crt_externs.h>
 #define plugin_environ (*_NSGetEnviron())
-#else
+#elif !defined(_WIN32)
 extern char **environ;
 #define plugin_environ environ
 #endif
@@ -277,6 +288,9 @@ static obs_data_t *load_config(void)
 		struct dstr dir = {0};
 		dstr_copy(&dir, path);
 		char *slash = strrchr(dir.array, '/');
+		char *bslash = strrchr(dir.array, '\\');
+		if (bslash > slash)
+			slash = bslash;
 		if (slash)
 			*slash = 0;
 		os_mkdirs(dir.array);
@@ -474,18 +488,27 @@ static void menu_settings(void *data)
 	char *path = config_path();
 	if (!path)
 		return;
+#ifdef _WIN32
+	/* Open in Notepad: .json often has no handler on Windows. */
+	wchar_t wpath[1024];
+	bool opened = false;
+	if (MultiByteToWideChar(CP_UTF8, 0, path, -1, wpath, (int)(sizeof(wpath) / sizeof(*wpath))) > 0)
+		opened = (INT_PTR)ShellExecuteW(NULL, L"open", L"notepad.exe", wpath, NULL, SW_SHOWNORMAL) > 32;
+#else
 #ifdef __APPLE__
 	char *argv[] = {"/usr/bin/open", "-t", path, NULL};
 #else
 	char *argv[] = {"xdg-open", path, NULL};
 #endif
 	pid_t pid;
-	if (posix_spawnp(&pid, argv[0], NULL, NULL, argv, plugin_environ) != 0) {
-		plog(LOG_WARNING, "settings file: %s", path);
-	} else {
+	bool opened = posix_spawnp(&pid, argv[0], NULL, NULL, argv, plugin_environ) == 0;
+	if (opened)
 		waitpid(pid, NULL, 0); /* open/xdg-open hand off and exit quickly */
+#endif
+	if (opened)
 		plog(LOG_INFO, "opened settings file %s (changes apply on next start)", path);
-	}
+	else
+		plog(LOG_WARNING, "settings file: %s", path);
 	bfree(path);
 }
 

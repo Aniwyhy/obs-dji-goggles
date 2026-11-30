@@ -6,9 +6,14 @@ option(BUILD_CLI "Build the goggles-send command line tool" ON)
 option(BUILD_TESTS "Build the protocol unit tests" ON)
 
 # The plugin only needs libobs/frontend headers: symbols are resolved against
-# the running OBS at load time, so no OBS SDK or OBS source build is needed.
+# the running OBS (macOS/Linux) or small generated import libraries (Windows),
+# so no OBS SDK or OBS source build is needed.
 set(OBS_VERSION "33.0.3" CACHE STRING "OBS Studio version whose headers are used")
 set(OBS_SOURCE_DIR "" CACHE PATH "Existing obs-studio source tree (optional; downloaded if empty)")
+
+if(WIN32 AND NOT MINGW)
+  message(FATAL_ERROR "On Windows, build with MinGW-w64 (MSYS2 UCRT64), see README.")
+endif()
 
 set(CMAKE_C_STANDARD 11)
 set(CMAKE_C_STANDARD_REQUIRED ON)
@@ -20,6 +25,11 @@ endif()
 if(CMAKE_C_COMPILER_ID MATCHES "Clang|GNU")
   add_compile_options(-Wall -Wextra)
 endif()
+if(MINGW)
+  # Self-contained binaries: no libgcc / libwinpthread DLLs next to them.
+  add_link_options(-static -static-libgcc)
+  add_compile_definitions(_WIN32_WINNT=0x0601)
+endif()
 
 find_package(Threads REQUIRED)
 include(FetchContent)
@@ -30,30 +40,45 @@ target_include_directories(goggles_core PUBLIC src)
 target_link_libraries(goggles_core PUBLIC Threads::Threads)
 
 # ---------------------------------------------------------------- libusb
-if(APPLE)
-  # Vendored and linked statically so the plugin bundle is self-contained.
+if(APPLE OR WIN32)
+  # Vendored and linked statically so the plugin is self-contained.
   FetchContent_Declare(libusb
     URL https://github.com/libusb/libusb/archive/refs/tags/v1.0.29.tar.gz
     URL_HASH SHA256=7c2dd39c0b2589236e48c93247c986ae272e27570942b4163cb00a060fcf1b74
     SOURCE_SUBDIR _no_cmake_)
   FetchContent_MakeAvailable(libusb)
   set(LU ${libusb_SOURCE_DIR}/libusb)
-  add_library(usb-1.0 STATIC
-    ${LU}/core.c ${LU}/descriptor.c ${LU}/hotplug.c ${LU}/io.c ${LU}/strerror.c ${LU}/sync.c
-    ${LU}/os/darwin_usb.c ${LU}/os/events_posix.c ${LU}/os/threads_posix.c)
-  target_include_directories(usb-1.0 PRIVATE ${libusb_SOURCE_DIR}/Xcode ${LU} ${LU}/os)
+  set(LU_SOURCES ${LU}/core.c ${LU}/descriptor.c ${LU}/hotplug.c ${LU}/io.c ${LU}/strerror.c ${LU}/sync.c)
+  if(APPLE)
+    add_library(usb-1.0 STATIC ${LU_SOURCES}
+      ${LU}/os/darwin_usb.c ${LU}/os/events_posix.c ${LU}/os/threads_posix.c)
+    target_include_directories(usb-1.0 PRIVATE ${libusb_SOURCE_DIR}/Xcode)
+    target_link_libraries(usb-1.0 PUBLIC
+      "-framework IOKit" "-framework CoreFoundation" "-framework Security" Threads::Threads)
+  else()
+    add_library(usb-1.0 STATIC ${LU_SOURCES}
+      ${LU}/os/events_windows.c ${LU}/os/threads_windows.c ${LU}/os/windows_common.c
+      ${LU}/os/windows_usbdk.c ${LU}/os/windows_winusb.c)
+    target_include_directories(usb-1.0 PRIVATE ${CMAKE_SOURCE_DIR}/cmake/libusb-mingw)
+  endif()
+  target_include_directories(usb-1.0 PRIVATE ${LU} ${LU}/os)
   target_include_directories(usb-1.0 SYSTEM PUBLIC ${LU})
   target_compile_options(usb-1.0 PRIVATE -w)
-  target_link_libraries(usb-1.0 PUBLIC
-    "-framework IOKit" "-framework CoreFoundation" "-framework Security" Threads::Threads)
   set(LIBUSB_TARGET usb-1.0)
+  set(LIBUSB_INC ${LU})
 else()
   find_package(PkgConfig REQUIRED)
   pkg_check_modules(LIBUSB REQUIRED IMPORTED_TARGET libusb-1.0)
   set(LIBUSB_TARGET PkgConfig::LIBUSB)
+  set(LIBUSB_INC ${LIBUSB_INCLUDE_DIRS})
 endif()
 
-add_library(goggles_usb STATIC src/goggles.c)
+set(USB_LINK_SOURCES src/goggles.c src/usb_link.c src/usb_libusb.c)
+if(WIN32)
+  list(APPEND USB_LINK_SOURCES src/usb_dji_win.c)
+endif()
+
+add_library(goggles_usb STATIC ${USB_LINK_SOURCES})
 target_link_libraries(goggles_usb PUBLIC goggles_core ${LIBUSB_TARGET})
 
 # ---------------------------------------------------------------- tests
@@ -64,13 +89,9 @@ if(BUILD_TESTS)
   add_test(NAME protocol COMMAND test_protocol)
 
   # transport against simulated goggles (libusb replaced by tests/test_transport.c)
-  add_executable(test_transport tests/test_transport.c src/goggles.c)
+  add_executable(test_transport tests/test_transport.c ${USB_LINK_SOURCES})
   target_link_libraries(test_transport PRIVATE goggles_core)
-  if(APPLE)
-    target_include_directories(test_transport PRIVATE ${LU})
-  else()
-    target_include_directories(test_transport PRIVATE ${LIBUSB_INCLUDE_DIRS})
-  endif()
+  target_include_directories(test_transport PRIVATE ${LIBUSB_INC})
   add_test(NAME transport COMMAND test_transport)
   set_tests_properties(transport PROPERTIES TIMEOUT 60)
 endif()
@@ -117,6 +138,7 @@ if(BUILD_OBS_PLUGIN)
   target_include_directories(dji-goggles SYSTEM PRIVATE
     ${obs_src}/libobs ${obs_frontend_inc} ${CMAKE_BINARY_DIR}/obs-config-stub ${simde_SOURCE_DIR})
   target_link_libraries(dji-goggles PRIVATE goggles_usb)
+  target_compile_definitions(dji-goggles PRIVATE PLUGIN_VERSION="${PROJECT_VERSION}")
   set_target_properties(dji-goggles PROPERTIES PREFIX "")
 
   if(APPLE)
@@ -139,6 +161,26 @@ if(BUILD_OBS_PLUGIN)
     # Ad-hoc sign the whole bundle (Apple Silicon refuses unsigned code).
     install(CODE "execute_process(COMMAND codesign --force --sign - --timestamp=none
       \"\${CMAKE_INSTALL_PREFIX}/dji-goggles.plugin\")" COMPONENT plugin)
+  elseif(WIN32)
+    # Import libraries for obs.dll / obs-frontend-api.dll, generated from the
+    # list of functions the plugin uses (cmake/*.def).
+    find_program(DLLTOOL NAMES dlltool ${CMAKE_C_COMPILER_TARGET}-dlltool REQUIRED)
+    foreach(lib obs obs-frontend-api)
+      add_custom_command(OUTPUT ${CMAKE_BINARY_DIR}/lib${lib}.dll.a
+        COMMAND ${DLLTOOL} -d ${CMAKE_SOURCE_DIR}/cmake/${lib}.def -D ${lib}.dll
+                -l ${CMAKE_BINARY_DIR}/lib${lib}.dll.a
+        DEPENDS ${CMAKE_SOURCE_DIR}/cmake/${lib}.def)
+      list(APPEND obs_import_libs ${CMAKE_BINARY_DIR}/lib${lib}.dll.a)
+    endforeach()
+    add_custom_target(obs_import_libs DEPENDS ${obs_import_libs})
+    add_dependencies(dji-goggles obs_import_libs)
+    # exports only the obs_module_* entry points
+    target_sources(dji-goggles PRIVATE cmake/dji-goggles.def)
+    target_link_libraries(dji-goggles PRIVATE ${obs_import_libs})
+    if(CMAKE_INSTALL_PREFIX_INITIALIZED_TO_DEFAULT)
+      set(CMAKE_INSTALL_PREFIX "$ENV{ProgramData}/obs-studio/plugins/dji-goggles" CACHE PATH "" FORCE)
+    endif()
+    install(TARGETS dji-goggles LIBRARY DESTINATION bin/64bit RUNTIME DESTINATION bin/64bit COMPONENT plugin)
   else()
     if(CMAKE_INSTALL_PREFIX_INITIALIZED_TO_DEFAULT)
       set(CMAKE_INSTALL_PREFIX "$ENV{HOME}/.config/obs-studio/plugins/dji-goggles"

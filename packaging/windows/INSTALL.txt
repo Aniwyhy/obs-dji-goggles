@@ -1,0 +1,29 @@
+DJI Goggles USB Output for OBS - Windows 10/11 (64-bit)
+
+Before the first use: install DJI's USB driver
+  Install DJI Assistant 2 (Consumer Drones Series) from dji.com once. It
+  installs the DJI USB driver the plugin uses to talk to the goggles.
+  Assistant itself does not need to be running (close it while streaming).
+
+Install
+  1. Double-click install.bat. It copies the "dji-goggles" folder to
+     C:\ProgramData\obs-studio\plugins\
+     (If Windows SmartScreen warns about an unrecognised app: More info > Run anyway.)
+  2. Restart OBS. The Tools menu now has "DJI Goggles: Start / Stop".
+
+  Manual install instead: copy the "dji-goggles" folder into
+  C:\ProgramData\obs-studio\plugins\
+
+Use
+  - OBS Settings > Video: 1920x1080, 60 FPS.
+  - Connect DJI Goggles 2 / Integra with a USB-A (PC) to USB-C (goggles) data
+    cable. USB-C to USB-C does not work.
+  - On the goggles: More > DJI Virtual Flight.
+  - OBS: Tools > DJI Goggles: Start / Stop. Progress is in the OBS log
+    (Help > Log Files > View Current Log, lines tagged [dji-goggles]).
+
+goggles-send.exe (optional command-line sender, no OBS needed)
+  ffmpeg ... -f h264 - | goggles-send.exe      (see README.md)
+  goggles-send.exe --probe                     (are the goggles visible?)
+
+Goggles 3 / N3 are not supported (DJI removed this USB input on them).
