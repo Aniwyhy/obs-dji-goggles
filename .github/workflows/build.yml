@@ -1,7 +1,8 @@
 name: Build
 
 # Builds and tests on every push / PR. Pushing a tag like v1.0.0 also
-# publishes a GitHub Release with the macOS and Windows downloads.
+# publishes a GitHub Release with the macOS and Windows downloads
+# (standalone Goggles Stream app + OBS plugin).
 on:
   push:
     branches: [main]
@@ -28,8 +29,11 @@ jobs:
           fi
           echo "version=$v" >> "$GITHUB_OUTPUT"
 
+      - name: Install nasm (x264 SIMD for the Intel slice)
+        run: brew install nasm
+
       - name: Configure
-        run: cmake -S . -B build -DCMAKE_BUILD_TYPE=Release "-DCMAKE_OSX_ARCHITECTURES=arm64;x86_64"
+        run: cmake -S . -B build -DCMAKE_BUILD_TYPE=Release "-DCMAKE_OSX_ARCHITECTURES=arm64;x86_64" -DX264_REQUIRE_ASM=ON
 
       - name: Build
         run: cmake --build build --parallel
@@ -45,6 +49,12 @@ jobs:
           if otool -L build/dji-goggles.plugin/Contents/MacOS/dji-goggles | grep -vE '^\S|/System/Library/|/usr/lib/'; then
             echo "::error::plugin links against non-system libraries"; exit 1
           fi
+          app="build/Goggles Stream.app/Contents/MacOS/Goggles Stream"
+          lipo -info "$app"
+          if otool -L "$app" | grep -vE '^\S|/System/Library/|/usr/lib/'; then
+            echo "::error::app links against non-system libraries"; exit 1
+          fi
+          codesign --verify --deep --strict "build/Goggles Stream.app"
 
       - name: Package
         run: |
@@ -59,10 +69,19 @@ jobs:
           unzip -l "$name.zip"
           unzip -l "$name.zip" | grep -q "dji-goggles.plugin/Contents/MacOS/dji-goggles" || { echo "::error::plugin not in zip"; exit 1; }
 
+          app="GogglesStream-${{ steps.ver.outputs.version }}-macos-universal"
+          mkdir -p "stage/$app"
+          ditto "build/Goggles Stream.app" "stage/$app/Goggles Stream.app"
+          cp "packaging/app-macos/Read Me First.txt" LICENSE "stage/$app/"
+          (cd stage && ditto -c -k --keepParent "$app" "../$app.zip")
+          unzip -l "$app.zip" | grep -q "Goggles Stream.app/Contents/MacOS/Goggles Stream" || { echo "::error::app not in zip"; exit 1; }
+
       - uses: actions/upload-artifact@v4
         with:
           name: macos
-          path: obs-dji-goggles-*-macos-universal.zip
+          path: |
+            obs-dji-goggles-*-macos-universal.zip
+            GogglesStream-*-macos-universal.zip
           if-no-files-found: error
 
   windows:
@@ -80,6 +99,8 @@ jobs:
           update: true
           install: >-
             zip
+            make
+            mingw-w64-ucrt-x86_64-nasm
             mingw-w64-ucrt-x86_64-gcc
             mingw-w64-ucrt-x86_64-cmake
             mingw-w64-ucrt-x86_64-ninja
@@ -91,7 +112,7 @@ jobs:
           echo "version=$v" >> "$GITHUB_OUTPUT"
 
       - name: Configure
-        run: cmake -S . -B build -G Ninja -DCMAKE_BUILD_TYPE=Release
+        run: cmake -S . -B build -G Ninja -DCMAKE_BUILD_TYPE=Release -DX264_REQUIRE_ASM=ON
 
       - name: Build
         run: cmake --build build --parallel
@@ -101,13 +122,24 @@ jobs:
 
       - name: Check binaries
         run: |
-          for f in build/dji-goggles.dll build/goggles-send.exe; do
+          for f in build/dji-goggles.dll build/goggles-send.exe build/GogglesStream.exe; do
             echo "== $f"; objdump -p "$f" | grep "DLL Name"
             if objdump -p "$f" | grep -iE "DLL Name: (libgcc|libwinpthread|libusb|libstdc)"; then
               echo "::error::$f depends on a MinGW runtime DLL"; exit 1
             fi
           done
           objdump -p build/dji-goggles.dll | sed -n '/Export Table/,/^$/p'
+
+      - name: App window snapshot
+        run: |
+          ./build/GogglesStream.exe --snapshot win-ui-idle.bmp
+          ./build/GogglesStream.exe --snapshot win-ui-streaming.bmp --demo-streaming
+          ls -l win-ui-*.bmp
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: windows-ui-snapshots
+          path: win-ui-*.bmp
 
       - name: Package
         run: |
@@ -120,10 +152,18 @@ jobs:
           unzip -l "$name.zip"
           unzip -l "$name.zip" | grep -q "dji-goggles/bin/64bit/dji-goggles.dll" || { echo "::error::DLL not in zip"; exit 1; }
 
+          app="GogglesStream-${{ steps.ver.outputs.version }}-windows-x64"
+          mkdir -p "stage/$app"
+          cp build/GogglesStream.exe "packaging/app-windows/Read Me First.txt" LICENSE "stage/$app/"
+          (cd stage && zip -r -9 "../$app.zip" "$app")
+          unzip -l "$app.zip" | grep -q "GogglesStream.exe" || { echo "::error::app not in zip"; exit 1; }
+
       - uses: actions/upload-artifact@v4
         with:
           name: windows
-          path: obs-dji-goggles-*-windows-x64.zip
+          path: |
+            obs-dji-goggles-*-windows-x64.zip
+            GogglesStream-*-windows-x64.zip
           if-no-files-found: error
 
   release:
@@ -139,6 +179,7 @@ jobs:
       - uses: actions/download-artifact@v4
         with:
           path: dist
+          pattern: "{macos,windows}"
           merge-multiple: true
 
       - name: Create release
@@ -150,5 +191,5 @@ jobs:
           cat SHA256SUMS.txt
           gh release create "$GITHUB_REF_NAME" *.zip SHA256SUMS.txt \
             --repo "$GITHUB_REPOSITORY" \
-            --title "DJI Goggles USB Output $GITHUB_REF_NAME" \
+            --title "Goggles Stream + OBS plugin $GITHUB_REF_NAME" \
             --notes-file ../packaging/RELEASE_NOTES.md

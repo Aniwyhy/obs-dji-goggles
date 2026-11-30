@@ -1,9 +1,10 @@
 cmake_minimum_required(VERSION 3.20...3.31)
-project(obs-dji-goggles VERSION 1.0.1 LANGUAGES C)
+project(obs-dji-goggles VERSION 1.1.0 LANGUAGES C)
 
 option(BUILD_OBS_PLUGIN "Build the OBS plugin" ON)
 option(BUILD_CLI "Build the goggles-send command line tool" ON)
 option(BUILD_TESTS "Build the protocol unit tests" ON)
+option(BUILD_APP "Build the standalone Goggles Stream app (builds x264 from source)" ON)
 
 # The plugin only needs libobs/frontend headers: symbols are resolved against
 # the running OBS (macOS/Linux) or small generated import libraries (Windows),
@@ -20,7 +21,7 @@ set(CMAKE_C_STANDARD_REQUIRED ON)
 set(CMAKE_C_VISIBILITY_PRESET hidden)
 set(CMAKE_POSITION_INDEPENDENT_CODE ON)
 if(APPLE AND NOT CMAKE_OSX_DEPLOYMENT_TARGET)
-  set(CMAKE_OSX_DEPLOYMENT_TARGET "12.0" CACHE STRING "" FORCE)
+  set(CMAKE_OSX_DEPLOYMENT_TARGET "12.3" CACHE STRING "" FORCE) # ScreenCaptureKit
 endif()
 if(CMAKE_C_COMPILER_ID MATCHES "Clang|GNU")
   add_compile_options(-Wall -Wextra)
@@ -90,7 +91,7 @@ if(BUILD_TESTS)
   add_test(NAME protocol COMMAND test_protocol)
 
   # transport against simulated goggles (libusb replaced by tests/test_transport.c)
-  add_executable(test_transport tests/test_transport.c ${USB_LINK_SOURCES})
+  add_executable(test_transport tests/test_transport.c tests/fake_goggles_usb.c ${USB_LINK_SOURCES})
   target_link_libraries(test_transport PRIVATE goggles_core)
   target_include_directories(test_transport PRIVATE ${LIBUSB_INC})
   add_test(NAME transport COMMAND test_transport)
@@ -191,5 +192,59 @@ if(BUILD_OBS_PLUGIN)
         CACHE PATH "" FORCE)
     endif()
     install(TARGETS dji-goggles LIBRARY DESTINATION bin/64bit COMPONENT plugin)
+  endif()
+endif()
+
+# ---------------------------------------------------------------- standalone app
+if(BUILD_APP)
+  include(cmake/x264.cmake)
+
+  add_library(app_core STATIC app/common/stream.c app/common/convert.c)
+  target_include_directories(app_core PUBLIC app/common)
+  target_link_libraries(app_core PUBLIC goggles_usb x264_lib)
+
+  set(APP_VERSION ${PROJECT_VERSION})
+  if(APPLE)
+    enable_language(OBJC)
+    add_executable(GogglesStream MACOSX_BUNDLE app/mac/main.m app/icon/AppIcon.icns)
+    set_source_files_properties(app/icon/AppIcon.icns PROPERTIES MACOSX_PACKAGE_LOCATION Resources)
+    target_compile_options(GogglesStream PRIVATE -fobjc-arc)
+    target_link_libraries(GogglesStream PRIVATE app_core
+      "-framework AppKit" "-framework ScreenCaptureKit" "-framework CoreMedia" "-framework CoreVideo"
+      "-framework CoreGraphics")
+    set_target_properties(GogglesStream PROPERTIES
+      OUTPUT_NAME "Goggles Stream"
+      MACOSX_BUNDLE_INFO_PLIST ${CMAKE_SOURCE_DIR}/app/mac/Info.plist.in
+      MACOSX_BUNDLE_GUI_IDENTIFIER io.github.aniwyhy.goggles-stream
+      MACOSX_BUNDLE_BUNDLE_VERSION ${APP_VERSION}
+      MACOSX_BUNDLE_SHORT_VERSION_STRING ${APP_VERSION})
+    # Ad-hoc sign the whole bundle (required on Apple Silicon).
+    add_custom_command(TARGET GogglesStream POST_BUILD
+      COMMAND codesign --force --deep --sign - --timestamp=none "$<TARGET_BUNDLE_DIR:GogglesStream>"
+      VERBATIM)
+  elseif(WIN32)
+    string(REPLACE "." "," APP_VERSION_COMMA "${APP_VERSION},0")
+    file(WRITE ${CMAKE_BINARY_DIR}/app-version/app_version.h
+      "#define APP_VERSION_COMMA ${APP_VERSION_COMMA}\n#define APP_VERSION_STR \"${APP_VERSION}\"\n")
+    add_executable(GogglesStream WIN32 app/win/main.c app/win/app.rc)
+    set_source_files_properties(app/win/app.rc PROPERTIES
+      OBJECT_DEPENDS "${CMAKE_SOURCE_DIR}/app/win/app.manifest;${CMAKE_SOURCE_DIR}/app/win/AppIcon.ico")
+    target_include_directories(GogglesStream PRIVATE ${CMAKE_BINARY_DIR}/app-version)
+    target_link_options(GogglesStream PRIVATE -municode)
+    target_link_libraries(GogglesStream PRIVATE app_core d3d11 dxgi comctl32 winmm gdi32 user32 advapi32 ole32 shell32)
+  endif()
+
+  if(BUILD_TESTS)
+    add_executable(test_convert tests/test_convert.c)
+    target_link_libraries(test_convert PRIVATE app_core)
+    add_test(NAME convert COMMAND test_convert)
+
+    # app engine end to end against simulated goggles (libusb replaced)
+    add_executable(test_stream tests/test_stream.c tests/fake_goggles_usb.c app/common/stream.c
+      ${USB_LINK_SOURCES})
+    target_include_directories(test_stream PRIVATE app/common ${LIBUSB_INC})
+    target_link_libraries(test_stream PRIVATE goggles_core x264_lib)
+    add_test(NAME stream COMMAND test_stream)
+    set_tests_properties(stream PROPERTIES TIMEOUT 120)
   endif()
 endif()
