@@ -503,8 +503,8 @@ static void layout(void)
 	y += S(30);
 	MoveWindow(item(ID_START), m + w - S(150), y, S(150), S(32), TRUE);
 	y += S(44);
-	MoveWindow(item(ID_HELP), m, y, w, S(34), TRUE);
-	y += S(40);
+	MoveWindow(item(ID_HELP), m, y, w, S(52), TRUE); /* up to 3 lines */
+	y += S(60);
 
 	set_font(ID_TITLE, g_font_title);
 	set_font(ID_STATUS, g_font_bold);
