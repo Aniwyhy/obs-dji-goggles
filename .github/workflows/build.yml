@@ -51,11 +51,13 @@ jobs:
           name="obs-dji-goggles-${{ steps.ver.outputs.version }}-macos-universal"
           mkdir -p "stage/$name"
           cmake --install build --component plugin --prefix "$PWD/stage/$name"
+          test -f "stage/$name/dji-goggles.plugin/Contents/MacOS/dji-goggles" || { echo "::error::plugin missing from package"; exit 1; }
           cp build/goggles-send packaging/macos/Install.command packaging/macos/INSTALL.txt README.md LICENSE "stage/$name/"
           codesign --force --sign - "stage/$name/goggles-send"
           codesign --verify --deep --strict "stage/$name/dji-goggles.plugin"
           (cd stage && ditto -c -k --keepParent "$name" "../$name.zip")
           unzip -l "$name.zip"
+          unzip -l "$name.zip" | grep -q "dji-goggles.plugin/Contents/MacOS/dji-goggles" || { echo "::error::plugin not in zip"; exit 1; }
 
       - uses: actions/upload-artifact@v4
         with:
@@ -112,9 +114,11 @@ jobs:
           name="obs-dji-goggles-${{ steps.ver.outputs.version }}-windows-x64"
           mkdir -p "stage/$name"
           cmake --install build --component plugin --prefix "$PWD/stage/$name/dji-goggles"
+          test -f "stage/$name/dji-goggles/bin/64bit/dji-goggles.dll" || { echo "::error::plugin DLL missing from package"; exit 1; }
           cp build/goggles-send.exe packaging/windows/install.bat packaging/windows/INSTALL.txt README.md LICENSE "stage/$name/"
           (cd stage && zip -r -9 "../$name.zip" "$name")
           unzip -l "$name.zip"
+          unzip -l "$name.zip" | grep -q "dji-goggles/bin/64bit/dji-goggles.dll" || { echo "::error::DLL not in zip"; exit 1; }
 
       - uses: actions/upload-artifact@v4
         with:
