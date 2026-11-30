@@ -75,9 +75,15 @@ typedef struct usbl_backend {
 	bool (*probe)(void *state, char *description, size_t description_len);
 } usbl_backend;
 
-#if defined(__GNUC__)
-__attribute__((format(printf, 3, 4)))
+#if defined(__MINGW32__)
+#define USBL_PRINTF(a, b) __attribute__((format(gnu_printf, a, b)))
+#elif defined(__GNUC__)
+#define USBL_PRINTF(a, b) __attribute__((format(printf, a, b)))
+#else
+#define USBL_PRINTF(a, b)
 #endif
+
+USBL_PRINTF(3, 4)
 void usbl_log(usbl_ctx *ctx, usbl_log_level level, const char *fmt, ...);
 
 extern const usbl_backend usbl_backend_libusb;

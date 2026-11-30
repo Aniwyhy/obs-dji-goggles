@@ -261,7 +261,7 @@ static void handshake_to_sim(goggles_session *s, duml_packet *sim_req, uint8_t *
 {
 	uint8_t out[512], rep[256];
 	duml_packet p;
-	size_t size;
+	size_t size = 0;
 	static const uint8_t ok[] = {0};
 	ses_init(s);
 	size_t n = ses_poll(s, 0, out, sizeof(out));

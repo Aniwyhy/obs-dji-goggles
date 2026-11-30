@@ -83,9 +83,7 @@ static struct timespec deadline_in(unsigned ms)
 	return ts;
 }
 
-#if defined(__GNUC__)
-__attribute__((format(printf, 3, 4)))
-#endif
+USBL_PRINTF(3, 4)
 static void glog(goggles_t *g, goggles_log_level level, const char *fmt, ...)
 {
 	if (!g->cfg.log)

@@ -1,5 +1,5 @@
 cmake_minimum_required(VERSION 3.20...3.31)
-project(obs-dji-goggles VERSION 1.0.0 LANGUAGES C)
+project(obs-dji-goggles VERSION 1.0.1 LANGUAGES C)
 
 option(BUILD_OBS_PLUGIN "Build the OBS plugin" ON)
 option(BUILD_CLI "Build the goggles-send command line tool" ON)
@@ -28,7 +28,8 @@ endif()
 if(MINGW)
   # Self-contained binaries: no libgcc / libwinpthread DLLs next to them.
   add_link_options(-static -static-libgcc)
-  add_compile_definitions(_WIN32_WINNT=0x0601)
+  # C99-conformant printf (%zu etc.) instead of the legacy msvcrt flavour
+  add_compile_definitions(_WIN32_WINNT=0x0601 __USE_MINGW_ANSI_STDIO=1)
 endif()
 
 find_package(Threads REQUIRED)
@@ -180,7 +181,10 @@ if(BUILD_OBS_PLUGIN)
     if(CMAKE_INSTALL_PREFIX_INITIALIZED_TO_DEFAULT)
       set(CMAKE_INSTALL_PREFIX "$ENV{ProgramData}/obs-studio/plugins/dji-goggles" CACHE PATH "" FORCE)
     endif()
-    install(TARGETS dji-goggles LIBRARY DESTINATION bin/64bit RUNTIME DESTINATION bin/64bit COMPONENT plugin)
+    # COMPONENT must follow each artifact kind; a MODULE DLL is a LIBRARY artifact
+    install(TARGETS dji-goggles
+      LIBRARY DESTINATION bin/64bit COMPONENT plugin
+      RUNTIME DESTINATION bin/64bit COMPONENT plugin)
   else()
     if(CMAKE_INSTALL_PREFIX_INITIALIZED_TO_DEFAULT)
       set(CMAKE_INSTALL_PREFIX "$ENV{HOME}/.config/obs-studio/plugins/dji-goggles"
