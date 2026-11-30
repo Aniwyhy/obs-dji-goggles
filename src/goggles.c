@@ -1,8 +1,7 @@
 #include "goggles.h"
 #include "duml.h"
 #include "session.h"
-
-#include <libusb.h>
+#include "usb_link.h"
 
 #include <errno.h>
 #include <pthread.h>
@@ -44,11 +43,11 @@ struct goggles {
 	goggles_session ses;
 	duml_stream stream;
 
-	libusb_context *ctx;
-	libusb_device_handle *handle;
+	usbl_ctx *usb;
+	usb_link *link;
 	pthread_t reader;
 	atomic_bool reader_stop;
-	atomic_int reader_error;
+	atomic_int reader_error; /* usbl_result of a failed read, 0 if none */
 
 	uint32_t fragment_counter;
 	uint8_t *wire;
@@ -138,21 +137,33 @@ static void clear_queue_locked(goggles_t *g)
 
 /* ---- USB ---------------------------------------------------------------- */
 
+static const char *usbl_result_name(int r)
+{
+	switch (r) {
+	case USBL_OK:
+		return "ok";
+	case USBL_TIMEOUT:
+		return "timeout";
+	case USBL_GONE:
+		return "device disconnected";
+	default:
+		return "USB error";
+	}
+}
+
 static bool usb_write(goggles_t *g, const uint8_t *data, size_t len)
 {
 	size_t step = g->cfg.usb_write_size;
 	while (len) {
-		int n = (int)(len < step ? len : step);
-		int done = 0;
-		int r = libusb_bulk_transfer(g->handle, GOGGLES_EP_OUT, (unsigned char *)data, n, &done,
-					     WRITE_TIMEOUT_MS);
-		if (r != 0 || done != n) {
-			glog(g, r == LIBUSB_ERROR_TIMEOUT ? GOGGLES_LOG_INFO : GOGGLES_LOG_WARNING,
-			     "USB write failed (%s, %d/%d bytes)", libusb_error_name(r), done, n);
+		size_t n = len < step ? len : step;
+		usbl_result r = usbl_write(g->link, data, n, WRITE_TIMEOUT_MS);
+		if (r != USBL_OK) {
+			glog(g, r == USBL_TIMEOUT ? GOGGLES_LOG_INFO : GOGGLES_LOG_WARNING,
+			     "USB write failed (%s, %zu bytes)", usbl_result_name(r), n);
 			return false;
 		}
 		data += n;
-		len -= (size_t)n;
+		len -= n;
 	}
 	return true;
 }
@@ -168,90 +179,39 @@ static void *reader_main(void *arg)
 	goggles_t *g = arg;
 	uint8_t buf[4096];
 	while (!atomic_load(&g->reader_stop)) {
-		int got = 0;
-		int r = libusb_bulk_transfer(g->handle, GOGGLES_EP_IN, buf, sizeof(buf), &got, READ_TIMEOUT_MS);
-		if (got > 0) {
+		size_t got = 0;
+		usbl_result r = usbl_read(g->link, buf, sizeof(buf), &got, READ_TIMEOUT_MS);
+		if (got) {
 			pthread_mutex_lock(&g->ses_lock);
-			duml_stream_feed(&g->stream, buf, (size_t)got, on_packet, &g->ses);
+			duml_stream_feed(&g->stream, buf, got, on_packet, &g->ses);
 			pthread_mutex_unlock(&g->ses_lock);
 		}
-		if (r == 0 || r == LIBUSB_ERROR_TIMEOUT || r == LIBUSB_ERROR_INTERRUPTED)
+		if (r == USBL_OK || r == USBL_TIMEOUT)
 			continue;
-		atomic_store(&g->reader_error, r);
+		atomic_store(&g->reader_error, (int)r);
 		break;
 	}
 	return NULL;
 }
 
-static bool find_interface(goggles_t *g, libusb_device *dev)
-{
-	struct libusb_config_descriptor *cfg = NULL;
-	if (libusb_get_active_config_descriptor(dev, &cfg) != 0 || !cfg)
-		return false;
-
-	bool ok = false;
-	for (int i = 0; i < cfg->bNumInterfaces && !ok; i++) {
-		const struct libusb_interface *itf = &cfg->interface[i];
-		for (int a = 0; a < itf->num_altsetting && !ok; a++) {
-			const struct libusb_interface_descriptor *d = &itf->altsetting[a];
-			if (d->bInterfaceNumber != GOGGLES_USB_INTERFACE)
-				continue;
-			bool out = false, in = false;
-			int mps = 0;
-			for (int e = 0; e < d->bNumEndpoints; e++) {
-				const struct libusb_endpoint_descriptor *ep = &d->endpoint[e];
-				if (ep->bEndpointAddress == GOGGLES_EP_OUT)
-					out = true, mps = ep->wMaxPacketSize;
-				if (ep->bEndpointAddress == GOGGLES_EP_IN)
-					in = true;
-			}
-			ok = out && in;
-			if (ok && mps && mps < 512)
-				glog(g, GOGGLES_LOG_WARNING,
-				     "goggles are connected at USB full speed (12 Mbit/s); video needs a "
-				     "USB 2.0 high-speed data cable/port");
-		}
-	}
-	libusb_free_config_descriptor(cfg);
-	return ok;
-}
-
 static bool open_goggles(goggles_t *g)
 {
-	libusb_device_handle *h = libusb_open_device_with_vid_pid(g->ctx, GOGGLES_USB_VID, GOGGLES_USB_PID);
-	if (!h)
-		return false;
-
-	if (!find_interface(g, libusb_get_device(h))) {
-		glog(g, GOGGLES_LOG_WARNING,
-		     "DJI device %04x:%04x found but interface %d with endpoints 0x%02x/0x%02x is missing",
-		     GOGGLES_USB_VID, GOGGLES_USB_PID, GOGGLES_USB_INTERFACE, GOGGLES_EP_OUT, GOGGLES_EP_IN);
-		libusb_close(h);
-		return false;
-	}
-
-	libusb_set_auto_detach_kernel_driver(h, 1); /* Linux only; harmless elsewhere */
-	int r = libusb_claim_interface(h, GOGGLES_USB_INTERFACE);
-	if (r != 0) {
-		glog(g, GOGGLES_LOG_WARNING, "cannot claim goggles USB interface %d: %s%s", GOGGLES_USB_INTERFACE,
-		     libusb_error_name(r),
-		     r == LIBUSB_ERROR_ACCESS ? " (on Linux install the udev rule from the README)" : "");
-		libusb_close(h);
-		return false;
-	}
-	libusb_clear_halt(h, GOGGLES_EP_OUT);
-	libusb_clear_halt(h, GOGGLES_EP_IN);
-	g->handle = h;
-	return true;
+	g->link = usbl_open(g->usb);
+	if (g->link)
+		glog(g, GOGGLES_LOG_DEBUG, "opened goggles via %s", usbl_backend_name(g->link));
+	return g->link != NULL;
 }
 
 static void close_goggles(goggles_t *g)
 {
-	if (!g->handle)
-		return;
-	libusb_release_interface(g->handle, GOGGLES_USB_INTERFACE);
-	libusb_close(g->handle);
-	g->handle = NULL;
+	usbl_close(g->link);
+	g->link = NULL;
+}
+
+static void usb_log(usbl_log_level level, const char *msg, void *userdata)
+{
+	goggles_t *g = userdata;
+	glog(g, (goggles_log_level)level, "%s", msg);
 }
 
 /* ---- session loop -------------------------------------------------------- */
@@ -332,7 +292,7 @@ static void run_session(goggles_t *g)
 	while (!atomic_load(&g->stop)) {
 		int rerr = atomic_load(&g->reader_error);
 		if (rerr) {
-			glog(g, GOGGLES_LOG_INFO, "USB read ended: %s", libusb_error_name(rerr));
+			glog(g, GOGGLES_LOG_INFO, "USB read ended: %s", usbl_result_name(rerr));
 			break;
 		}
 
@@ -440,14 +400,14 @@ goggles_t *goggles_start(const goggles_config *cfg)
 	pthread_cond_init(&g->cond, NULL);
 	pthread_mutex_init(&g->ses_lock, NULL);
 
-	int r = libusb_init(&g->ctx);
-	if (r != 0) {
-		glog(g, GOGGLES_LOG_ERROR, "libusb_init failed: %s", libusb_error_name(r));
+	g->usb = usbl_ctx_create(usb_log, g);
+	if (!g->usb) {
+		glog(g, GOGGLES_LOG_ERROR, "USB initialisation failed");
 		goto fail;
 	}
 	if (pthread_create(&g->worker, NULL, worker_main, g) != 0) {
 		glog(g, GOGGLES_LOG_ERROR, "cannot start goggles worker thread");
-		libusb_exit(g->ctx);
+		usbl_ctx_destroy(g->usb);
 		goto fail;
 	}
 	return g;
@@ -471,7 +431,7 @@ void goggles_stop(goggles_t *g)
 	pthread_join(g->worker, NULL);
 
 	close_goggles(g);
-	libusb_exit(g->ctx);
+	usbl_ctx_destroy(g->usb);
 
 	pthread_mutex_lock(&g->lock);
 	clear_queue_locked(g);
@@ -584,38 +544,19 @@ const char *goggles_status_name(goggles_status s)
 	return "?";
 }
 
+static void probe_log(usbl_log_level level, const char *msg, void *userdata)
+{
+	(void)userdata;
+	if (level <= USBL_LOG_WARNING)
+		fprintf(stderr, "%s\n", msg);
+}
+
 bool goggles_probe(char *description, size_t description_len)
 {
-	libusb_context *ctx = NULL;
-	if (libusb_init(&ctx) != 0)
+	usbl_ctx *ctx = usbl_ctx_create(probe_log, NULL);
+	if (!ctx)
 		return false;
-
-	bool found = false;
-	libusb_device **list = NULL;
-	ssize_t count = libusb_get_device_list(ctx, &list);
-	for (ssize_t i = 0; i < count && !found; i++) {
-		struct libusb_device_descriptor d;
-		if (libusb_get_device_descriptor(list[i], &d) != 0)
-			continue;
-		if (d.idVendor != GOGGLES_USB_VID || d.idProduct != GOGGLES_USB_PID)
-			continue;
-		found = true;
-		if (description && description_len) {
-			char product[128] = "";
-			libusb_device_handle *h = NULL;
-			if (libusb_open(list[i], &h) == 0) {
-				if (d.iProduct)
-					libusb_get_string_descriptor_ascii(h, d.iProduct, (unsigned char *)product,
-									   sizeof(product));
-				libusb_close(h);
-			}
-			snprintf(description, description_len, "%04x:%04x %s (bus %u, address %u)", d.idVendor,
-				 d.idProduct, product[0] ? product : "DJI goggles", libusb_get_bus_number(list[i]),
-				 libusb_get_device_address(list[i]));
-		}
-	}
-	if (list)
-		libusb_free_device_list(list, 1);
-	libusb_exit(ctx);
+	bool found = usbl_probe(ctx, description, description_len);
+	usbl_ctx_destroy(ctx);
 	return found;
 }

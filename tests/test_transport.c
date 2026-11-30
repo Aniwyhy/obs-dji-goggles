@@ -116,21 +116,21 @@ static void sim_on_packet(const duml_packet *p, void *ud)
 	}
 }
 
-int libusb_init(libusb_context **ctx)
+int LIBUSB_CALL libusb_init(libusb_context **ctx)
 {
 	*ctx = &fake_ctx;
 	return 0;
 }
-void libusb_exit(libusb_context *ctx)
+void LIBUSB_CALL libusb_exit(libusb_context *ctx)
 {
 	(void)ctx;
 }
-const char *libusb_error_name(int code)
+const char *LIBUSB_CALL libusb_error_name(int code)
 {
 	return code == LIBUSB_ERROR_TIMEOUT ? "LIBUSB_ERROR_TIMEOUT" : "LIBUSB_ERROR";
 }
 
-libusb_device_handle *libusb_open_device_with_vid_pid(libusb_context *ctx, uint16_t vid, uint16_t pid)
+libusb_device_handle *LIBUSB_CALL libusb_open_device_with_vid_pid(libusb_context *ctx, uint16_t vid, uint16_t pid)
 {
 	(void)ctx;
 	if (vid != GOGGLES_USB_VID || pid != GOGGLES_USB_PID || !atomic_load(&G.present))
@@ -142,7 +142,7 @@ libusb_device_handle *libusb_open_device_with_vid_pid(libusb_context *ctx, uint1
 	pthread_mutex_unlock(&G.lock);
 	return &fake_handle;
 }
-libusb_device *libusb_get_device(libusb_device_handle *h)
+libusb_device *LIBUSB_CALL libusb_get_device(libusb_device_handle *h)
 {
 	(void)h;
 	return &fake_dev;
@@ -156,7 +156,7 @@ static struct libusb_interface_descriptor alts[5];
 static struct libusb_interface itfs[5];
 static struct libusb_config_descriptor config;
 
-int libusb_get_active_config_descriptor(libusb_device *dev, struct libusb_config_descriptor **out)
+int LIBUSB_CALL libusb_get_active_config_descriptor(libusb_device *dev, struct libusb_config_descriptor **out)
 {
 	(void)dev;
 	for (int i = 0; i < 5; i++) {
@@ -174,41 +174,41 @@ int libusb_get_active_config_descriptor(libusb_device *dev, struct libusb_config
 	*out = &config;
 	return 0;
 }
-void libusb_free_config_descriptor(struct libusb_config_descriptor *c)
+void LIBUSB_CALL libusb_free_config_descriptor(struct libusb_config_descriptor *c)
 {
 	(void)c;
 }
-int libusb_set_auto_detach_kernel_driver(libusb_device_handle *h, int enable)
+int LIBUSB_CALL libusb_set_auto_detach_kernel_driver(libusb_device_handle *h, int enable)
 {
 	(void)h;
 	(void)enable;
 	return LIBUSB_ERROR_NOT_SUPPORTED;
 }
-int libusb_claim_interface(libusb_device_handle *h, int itf)
+int LIBUSB_CALL libusb_claim_interface(libusb_device_handle *h, int itf)
 {
 	(void)h;
 	G.claimed = itf == GOGGLES_USB_INTERFACE;
 	return G.claimed ? 0 : LIBUSB_ERROR_NOT_FOUND;
 }
-int libusb_release_interface(libusb_device_handle *h, int itf)
+int LIBUSB_CALL libusb_release_interface(libusb_device_handle *h, int itf)
 {
 	(void)h;
 	(void)itf;
 	G.claimed = false;
 	return 0;
 }
-int libusb_clear_halt(libusb_device_handle *h, unsigned char ep)
+int LIBUSB_CALL libusb_clear_halt(libusb_device_handle *h, unsigned char ep)
 {
 	(void)h;
 	(void)ep;
 	return 0;
 }
-void libusb_close(libusb_device_handle *h)
+void LIBUSB_CALL libusb_close(libusb_device_handle *h)
 {
 	(void)h;
 }
 
-int libusb_bulk_transfer(libusb_device_handle *h, unsigned char ep, unsigned char *data, int len, int *transferred,
+int LIBUSB_CALL libusb_bulk_transfer(libusb_device_handle *h, unsigned char ep, unsigned char *data, int len, int *transferred,
 			 unsigned int timeout)
 {
 	(void)h;
@@ -251,30 +251,30 @@ int libusb_bulk_transfer(libusb_device_handle *h, unsigned char ep, unsigned cha
 }
 
 /* goggles_probe() isn't exercised here, but must link */
-ssize_t libusb_get_device_list(libusb_context *ctx, libusb_device ***list)
+ssize_t LIBUSB_CALL libusb_get_device_list(libusb_context *ctx, libusb_device ***list)
 {
 	(void)ctx;
 	*list = NULL;
 	return 0;
 }
-void libusb_free_device_list(libusb_device **list, int unref)
+void LIBUSB_CALL libusb_free_device_list(libusb_device **list, int unref)
 {
 	(void)list;
 	(void)unref;
 }
-int libusb_get_device_descriptor(libusb_device *dev, struct libusb_device_descriptor *d)
+int LIBUSB_CALL libusb_get_device_descriptor(libusb_device *dev, struct libusb_device_descriptor *d)
 {
 	(void)dev;
 	(void)d;
 	return LIBUSB_ERROR_NOT_SUPPORTED;
 }
-int libusb_open(libusb_device *dev, libusb_device_handle **h)
+int LIBUSB_CALL libusb_open(libusb_device *dev, libusb_device_handle **h)
 {
 	(void)dev;
 	(void)h;
 	return LIBUSB_ERROR_NOT_SUPPORTED;
 }
-int libusb_get_string_descriptor_ascii(libusb_device_handle *h, uint8_t i, unsigned char *d, int l)
+int LIBUSB_CALL libusb_get_string_descriptor_ascii(libusb_device_handle *h, uint8_t i, unsigned char *d, int l)
 {
 	(void)h;
 	(void)i;
@@ -282,12 +282,12 @@ int libusb_get_string_descriptor_ascii(libusb_device_handle *h, uint8_t i, unsig
 	(void)l;
 	return LIBUSB_ERROR_NOT_SUPPORTED;
 }
-uint8_t libusb_get_bus_number(libusb_device *dev)
+uint8_t LIBUSB_CALL libusb_get_bus_number(libusb_device *dev)
 {
 	(void)dev;
 	return 0;
 }
-uint8_t libusb_get_device_address(libusb_device *dev)
+uint8_t LIBUSB_CALL libusb_get_device_address(libusb_device *dev)
 {
 	(void)dev;
 	return 0;

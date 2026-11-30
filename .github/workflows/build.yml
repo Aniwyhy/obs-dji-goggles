@@ -1,0 +1,150 @@
+name: Build
+
+# Builds and tests on every push / PR. Pushing a tag like v1.0.0 also
+# publishes a GitHub Release with the macOS and Windows downloads.
+on:
+  push:
+    branches: [main]
+    tags: ["v*"]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  macos:
+    name: macOS (universal)
+    runs-on: macos-14
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Version
+        id: ver
+        run: |
+          v=$(sed -nE 's/^project\(obs-dji-goggles VERSION ([0-9.]+).*/\1/p' CMakeLists.txt)
+          if [[ "$GITHUB_REF" == refs/tags/v* && "${GITHUB_REF_NAME#v}" != "$v" ]]; then
+            echo "::error::tag $GITHUB_REF_NAME does not match CMakeLists.txt version $v"; exit 1
+          fi
+          echo "version=$v" >> "$GITHUB_OUTPUT"
+
+      - name: Configure
+        run: cmake -S . -B build -DCMAKE_BUILD_TYPE=Release "-DCMAKE_OSX_ARCHITECTURES=arm64;x86_64"
+
+      - name: Build
+        run: cmake --build build --parallel
+
+      - name: Test
+        run: ctest --test-dir build --output-on-failure
+
+      - name: Check binaries
+        run: |
+          lipo -info build/dji-goggles.plugin/Contents/MacOS/dji-goggles build/goggles-send
+          nm -gU build/dji-goggles.plugin/Contents/MacOS/dji-goggles
+          otool -L build/dji-goggles.plugin/Contents/MacOS/dji-goggles
+          if otool -L build/dji-goggles.plugin/Contents/MacOS/dji-goggles | grep -vE '^\S|/System/Library/|/usr/lib/'; then
+            echo "::error::plugin links against non-system libraries"; exit 1
+          fi
+
+      - name: Package
+        run: |
+          name="obs-dji-goggles-${{ steps.ver.outputs.version }}-macos-universal"
+          mkdir -p "stage/$name"
+          cmake --install build --component plugin --prefix "$PWD/stage/$name"
+          cp build/goggles-send packaging/macos/Install.command packaging/macos/INSTALL.txt README.md LICENSE "stage/$name/"
+          codesign --force --sign - "stage/$name/goggles-send"
+          codesign --verify --deep --strict "stage/$name/dji-goggles.plugin"
+          (cd stage && ditto -c -k --keepParent "$name" "../$name.zip")
+          unzip -l "$name.zip"
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: macos
+          path: obs-dji-goggles-*-macos-universal.zip
+          if-no-files-found: error
+
+  windows:
+    name: Windows (x64)
+    runs-on: windows-latest
+    defaults:
+      run:
+        shell: msys2 {0}
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: msys2/setup-msys2@v2
+        with:
+          msystem: UCRT64
+          update: true
+          install: >-
+            zip
+            mingw-w64-ucrt-x86_64-gcc
+            mingw-w64-ucrt-x86_64-cmake
+            mingw-w64-ucrt-x86_64-ninja
+
+      - name: Version
+        id: ver
+        run: |
+          v=$(sed -nE 's/^project\(obs-dji-goggles VERSION ([0-9.]+).*/\1/p' CMakeLists.txt)
+          echo "version=$v" >> "$GITHUB_OUTPUT"
+
+      - name: Configure
+        run: cmake -S . -B build -G Ninja -DCMAKE_BUILD_TYPE=Release
+
+      - name: Build
+        run: cmake --build build --parallel
+
+      - name: Test
+        run: ctest --test-dir build --output-on-failure
+
+      - name: Check binaries
+        run: |
+          for f in build/dji-goggles.dll build/goggles-send.exe; do
+            echo "== $f"; objdump -p "$f" | grep "DLL Name"
+            if objdump -p "$f" | grep -iE "DLL Name: (libgcc|libwinpthread|libusb|libstdc)"; then
+              echo "::error::$f depends on a MinGW runtime DLL"; exit 1
+            fi
+          done
+          objdump -p build/dji-goggles.dll | sed -n '/Export Table/,/^$/p'
+
+      - name: Package
+        run: |
+          name="obs-dji-goggles-${{ steps.ver.outputs.version }}-windows-x64"
+          mkdir -p "stage/$name"
+          cmake --install build --component plugin --prefix "$PWD/stage/$name/dji-goggles"
+          cp build/goggles-send.exe packaging/windows/install.bat packaging/windows/INSTALL.txt README.md LICENSE "stage/$name/"
+          (cd stage && zip -r -9 "../$name.zip" "$name")
+          unzip -l "$name.zip"
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: windows
+          path: obs-dji-goggles-*-windows-x64.zip
+          if-no-files-found: error
+
+  release:
+    name: Publish release
+    if: startsWith(github.ref, 'refs/tags/v')
+    needs: [macos, windows]
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/download-artifact@v4
+        with:
+          path: dist
+          merge-multiple: true
+
+      - name: Create release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          cd dist
+          sha256sum *.zip > SHA256SUMS.txt
+          cat SHA256SUMS.txt
+          gh release create "$GITHUB_REF_NAME" *.zip SHA256SUMS.txt \
+            --repo "$GITHUB_REPOSITORY" \
+            --title "DJI Goggles USB Output $GITHUB_REF_NAME" \
+            --notes-file ../packaging/RELEASE_NOTES.md

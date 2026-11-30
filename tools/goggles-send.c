@@ -16,6 +16,10 @@
 #include <stdlib.h>
 #include <string.h>
 #include <unistd.h>
+#ifdef _WIN32
+#include <fcntl.h>
+#include <io.h>
+#endif
 
 static volatile sig_atomic_t g_quit;
 
@@ -205,11 +209,17 @@ int main(int argc, char **argv)
 		return 2;
 	}
 
+#ifdef _WIN32
+	_setmode(_fileno(stdin), _O_BINARY); /* H.264 is binary: no CRLF translation */
+	signal(SIGINT, on_signal);
+	signal(SIGTERM, on_signal);
+#else
 	struct sigaction sa = {0};
 	sa.sa_handler = on_signal; /* no SA_RESTART: let read() return EINTR */
 	sigaction(SIGINT, &sa, NULL);
 	sigaction(SIGTERM, &sa, NULL);
 	signal(SIGPIPE, SIG_IGN);
+#endif
 
 	goggles_config cfg = {.max_frame_bytes = max_frame, .log = log_cb};
 	g_goggles = goggles_start(&cfg);
