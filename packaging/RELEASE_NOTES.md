@@ -1,25 +1,33 @@
-Stream OBS's output to **DJI Goggles 2** and **DJI Goggles Integra** over a USB cable. It works on stock goggles firmware through the goggles' **DJI Virtual Flight** mode.
+Stream video to **DJI Goggles 2** and **DJI Goggles Integra** over a USB cable. It works on stock goggles firmware through the goggles' **DJI Virtual Flight** mode.
 
-### Downloads
+### New: Goggles Stream app
 
-| Platform | File |
+A standalone app for macOS and Windows that mirrors a display to the goggles. OBS isn't needed: pick a screen, press **Start Streaming**, and follow the status line.
+
+| Download | For |
 |---|---|
-| macOS 12+ (Apple Silicon and Intel) | `obs-dji-goggles-*-macos-universal.zip` |
-| Windows 10/11 64-bit | `obs-dji-goggles-*-windows-x64.zip` |
+| `GogglesStream-*-macos-universal.zip` | macOS 12.3+ (Apple Silicon and Intel). Drag the app to Applications. |
+| `GogglesStream-*-windows-x64.zip` | Windows 10/11 64-bit. A single `GogglesStream.exe` that needs no installation. |
 
-Each zip contains the OBS plugin, an installer script, the `goggles-send` command-line tool, and `INSTALL.txt`.
+### OBS plugin
+
+Sends OBS's program output to the goggles.
+
+| Download | For |
+|---|---|
+| `obs-dji-goggles-*-macos-universal.zip` | macOS: run `Install.command` (right-click → Open). |
+| `obs-dji-goggles-*-windows-x64.zip` | Windows: run `install.bat`. |
 
 ### Quick start
 
 1. **Windows only:** install **DJI Assistant 2 (Consumer Drones Series)** once. It provides the USB driver.
-2. Run the installer: `Install.command` on macOS (right-click → Open), `install.bat` on Windows. Then restart OBS.
-3. Set OBS to 1920×1080 at 60 FPS.
-4. Connect the goggles with a **USB-A to USB-C** data cable. USB-C to USB-C won't work.
-5. On the goggles, open **More → DJI Virtual Flight**.
-6. In OBS, choose **Tools → DJI Goggles: Start / Stop**.
+2. Connect the goggles with a **USB-A to USB-C** data cable. USB-C to USB-C won't work.
+3. On the goggles, open **More → DJI Virtual Flight**.
+4. Start streaming from the app, or in OBS choose **Tools → DJI Goggles: Start / Stop**.
 
 ### Notes
 
 - **Goggles 3 / N3 are not supported.** DJI removed this USB video input on those goggles.
-- The binaries are unsigned. macOS asks you to confirm opening the installer, and Windows SmartScreen may warn. `SHA256SUMS.txt` lists checksums.
-- **First release.** The protocol and transport are tested against packets from DJI's software and against simulated goggles, but not yet on real goggles. Please open an issue with your results and the `[dji-goggles]` lines from the OBS log.
+- The binaries are unsigned. macOS asks you to confirm the first launch (right-click → Open), and Windows SmartScreen may warn. `SHA256SUMS.txt` lists checksums.
+- On macOS, the app needs **Screen Recording** permission. It asks the first time you start streaming.
+- **Not yet tested on real goggles.** The protocol, transport and encoder are tested against packets from DJI's software and against simulated goggles. Please open an issue with your results.

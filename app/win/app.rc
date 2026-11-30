@@ -1,0 +1,32 @@
+#include <winver.h>
+#include <winuser.h>
+#include "app_version.h"
+
+1 ICON "AppIcon.ico"
+CREATEPROCESS_MANIFEST_RESOURCE_ID RT_MANIFEST "app.manifest"
+
+VS_VERSION_INFO VERSIONINFO
+FILEVERSION APP_VERSION_COMMA
+PRODUCTVERSION APP_VERSION_COMMA
+FILEOS VOS_NT_WINDOWS32
+FILETYPE VFT_APP
+BEGIN
+  BLOCK "StringFileInfo"
+  BEGIN
+    BLOCK "040904B0"
+    BEGIN
+      VALUE "CompanyName", "obs-dji-goggles contributors"
+      VALUE "FileDescription", "Goggles Stream - mirror your screen to DJI Goggles 2 / Integra"
+      VALUE "FileVersion", APP_VERSION_STR
+      VALUE "InternalName", "GogglesStream"
+      VALUE "LegalCopyright", "GPL-2.0-or-later. Unofficial; not affiliated with DJI."
+      VALUE "OriginalFilename", "GogglesStream.exe"
+      VALUE "ProductName", "Goggles Stream"
+      VALUE "ProductVersion", APP_VERSION_STR
+    END
+  END
+  BLOCK "VarFileInfo"
+  BEGIN
+    VALUE "Translation", 0x409, 1200
+  END
+END

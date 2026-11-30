@@ -1,0 +1,27 @@
+Goggles Stream for macOS 12.3+ (Apple Silicon and Intel)
+Mirror your Mac's screen to DJI Goggles 2 or Goggles Integra over USB.
+No OBS needed.
+
+Install
+  Drag "Goggles Stream.app" into your Applications folder.
+
+First launch
+  The app isn't signed by Apple, so the first time:
+  right-click "Goggles Stream" > Open, then click Open.
+  (On macOS 15+, if there's no Open button: System Settings > Privacy &
+  Security, scroll down, "Open Anyway".)
+
+  When you press Start Streaming for the first time, macOS asks for
+  Screen Recording permission. Allow it in System Settings > Privacy &
+  Security > Screen & System Audio Recording, then quit and reopen the app.
+
+Use
+  1. Connect the goggles with a USB-A (Mac) to USB-C (goggles) data cable.
+     USB-C to USB-C does not work. On Macs with only USB-C ports, use a
+     USB-C to USB-A adapter or hub plus a USB-A to USB-C cable.
+  2. On the goggles: More > DJI Virtual Flight.
+  3. In Goggles Stream, pick the display and press Start Streaming.
+     If macOS asks whether to allow the accessory to connect, choose Allow.
+
+The status turns green ("Streaming") once the goggles show your screen.
+Goggles 3 / N3 are not supported (DJI removed this USB input on them).

@@ -1,25 +1,31 @@
-# DJI Goggles USB Output for OBS
+# DJI Goggles USB streaming: Goggles Stream app + OBS plugin
 
-An OBS Studio plugin that streams OBS's program output to **DJI Goggles 2** or
-**DJI Goggles Integra** over a USB cable. It works on stock goggles firmware,
-with no root or mod. It uses the goggles' built-in **DJI Virtual Flight** mode,
-which accepts H.264 video from a computer over USB.
+Stream video from a computer to **DJI Goggles 2** or **DJI Goggles Integra**
+over a USB cable. It works on stock goggles firmware, with no root or mod. It
+uses the goggles' built-in **DJI Virtual Flight** mode, which accepts H.264
+video from a computer over USB.
 
-It also includes `goggles-send`, a small command-line tool that sends any
-H.264 stream (for example from `ffmpeg`) to the goggles without OBS.
+There are three ways to use it:
+
+| | What it is | Needs |
+|---|---|---|
+| **Goggles Stream** (app) | A standalone app for macOS and Windows that mirrors a display to the goggles. Pick a screen and press Start. | Nothing else |
+| **OBS plugin** | Sends OBS's program output (scenes, overlays, cameras) to the goggles. | OBS Studio 30+ |
+| `goggles-send` | A command-line tool that sends any H.264 stream, for example from `ffmpeg`. | A video source |
 
 > **Goggles 3 / Goggles N3: not supported.** DJI removed the Virtual Flight
 > USB video input from the Goggles 3 generation. On those goggles, PC video
 > input needs a goggles-side mod (for example tinkerglass with its PC Display
-> mod plus the `eyepiece-pc` host). This plugin targets the stock route only.
+> mod plus the `eyepiece-pc` host). This project targets the stock route only.
 
 ## Status
 
 The protocol code is verified byte for byte against packets captured from
-DJI's own software. The full transport is tested against a simulated
-Goggles 2: handshake, Virtual Flight detection, reconnects and the frame-size
-limit. The plugin loads and runs in a simulated OBS host. **It has not yet
-been run against real goggles or inside a real OBS.** Please report what
+DJI's own software. The full transport and the app's encoder are tested
+against a simulated Goggles 2: handshake, Virtual Flight detection,
+reconnects, keyframe recovery and the frame-size limit, including on
+worst-case random noise. The plugin loads and runs in a simulated OBS host.
+**None of it has been run against real goggles yet.** Please report what
 happens on your hardware.
 
 ## Requirements
@@ -28,23 +34,40 @@ happens on your hardware.
 |---|---|
 | Goggles | DJI Goggles 2 (`E3T ZV900`, firmware 01.11–01.14) or Goggles Integra (`E3T ZV901`, 01.09) |
 | Cable | **USB-A (computer) to USB-C (goggles) data cable.** With a USB-C to USB-C cable the goggles act as the USB host, and the computer never sees them. |
-| OBS | OBS Studio 30 or newer (built against the 33.0 headers) |
-| OS | macOS 12+ (Apple Silicon or Intel), Windows 10/11 64-bit, or Linux with libusb-1.0 |
-| Windows driver | **DJI Assistant 2 (Consumer Drones Series)**, installed once. It installs DJI's USB driver, which the plugin uses. Assistant doesn't need to run while streaming. |
+| OS | App: macOS 12.3+ (Apple Silicon or Intel) or Windows 10/11 64-bit. Plugin: also Linux with libusb-1.0. |
+| OBS (plugin only) | OBS Studio 30 or newer (built against the 33.0 headers) |
+| Windows driver | **DJI Assistant 2 (Consumer Drones Series)**, installed once. It installs DJI's USB driver, which the app and plugin use. Close Assistant while streaming. |
 
 ## Download and install
 
-Get the zip for your system from the
-[latest release](https://github.com/Aniwyhy/obs-dji-goggles/releases/latest):
+Get the zips from the
+[latest release](https://github.com/Aniwyhy/obs-dji-goggles/releases/latest).
+
+**Goggles Stream app**
 
 | System | File | Install |
 |---|---|---|
-| macOS (Apple Silicon and Intel) | `…-macos-universal.zip` | Right-click `Install.command` → **Open**. It copies the plugin to `~/Library/Application Support/obs-studio/plugins/` and clears the download quarantine. |
-| Windows 10/11 x64 | `…-windows-x64.zip` | Double-click `install.bat`. It copies `dji-goggles` to `C:\ProgramData\obs-studio\plugins\`. |
+| macOS (Apple Silicon and Intel) | `GogglesStream-…-macos-universal.zip` | Drag **Goggles Stream.app** to Applications. First launch: right-click → **Open**. Allow **Screen Recording** when asked, then reopen the app. |
+| Windows 10/11 x64 | `GogglesStream-…-windows-x64.zip` | Nothing to install. Run `GogglesStream.exe`. |
 
-Then restart OBS. The builds are unsigned: macOS asks you to confirm opening
-the installer, and Windows SmartScreen may warn ("More info → Run anyway").
-Each zip includes an `INSTALL.txt` with manual steps.
+In the app, pick the display and press **Start Streaming**. The status line
+walks you through the rest: it shows when to plug in the goggles, when to
+open DJI Virtual Flight, and when it's streaming (with frame rate and
+bitrate). The app captures at 1920×1080. Other screen shapes are
+letterboxed, and the app's own window is hidden from the stream on macOS.
+
+**OBS plugin**
+
+| System | File | Install |
+|---|---|---|
+| macOS (Apple Silicon and Intel) | `obs-dji-goggles-…-macos-universal.zip` | Right-click `Install.command` → **Open**. It copies the plugin to `~/Library/Application Support/obs-studio/plugins/` and clears the download quarantine. |
+| Windows 10/11 x64 | `obs-dji-goggles-…-windows-x64.zip` | Double-click `install.bat`. It copies `dji-goggles` to `C:\ProgramData\obs-studio\plugins\`. |
+
+Then restart OBS.
+
+The builds are unsigned. macOS asks you to confirm opening the app or
+installer, and Windows SmartScreen may warn ("More info → Run anyway"). Each
+zip includes instructions (`Read Me First.txt` or `INSTALL.txt`).
 
 ## Build from source
 
@@ -61,7 +84,11 @@ or `~/.config/obs-studio/plugins/dji-goggles/` on Linux. It needs a C compiler
 are **not** needed. If `cmake` isn't installed, the script fetches a private
 copy into `.venv` using pip. The build downloads three pinned, hash-checked
 archives: libusb 1.0.29 (linked statically), and the OBS 33.0.3 and SIMDe
-0.8.2 headers.
+0.8.2 headers. The app also builds x264 from a pinned snapshot
+(`cmake/x264.cmake`). For Intel Macs and Windows, `nasm` makes x264 several
+times faster; without it, x264 is built in plain C. The app lands in
+`build/Goggles Stream.app` (macOS) or `build/GogglesStream.exe` (Windows).
+Pass `-DBUILD_APP=OFF` to build only the plugin and CLI.
 
 Linux also needs the libusb development package (`libusb-1.0-0-dev` or
 `libusb1-devel`) and a udev rule so OBS can open the goggles:
@@ -80,13 +107,14 @@ pacman -S --needed mingw-w64-ucrt-x86_64-gcc mingw-w64-ucrt-x86_64-cmake mingw-w
 cmake -S . -B build -G Ninja -DCMAKE_BUILD_TYPE=Release && cmake --build build && ctest --test-dir build
 ```
 
-The result is a self-contained `build/dji-goggles.dll` that needs no MinGW
-runtime DLLs. It links against `obs.dll` through import libraries generated
+For the app, also install `make` and `mingw-w64-ucrt-x86_64-nasm`. The
+results are a self-contained `build/dji-goggles.dll` and
+`build/GogglesStream.exe` that need no MinGW runtime DLLs. It links against `obs.dll` through import libraries generated
 from `cmake/obs.def`, so no OBS SDK is needed. The Windows and macOS release
 zips are built by [GitHub Actions](.github/workflows/build.yml) whenever a
 `v*` tag is pushed.
 
-## Use
+## Using the OBS plugin
 
 1. In OBS, open **Settings → Video** and set the output to 1920×1080 at
    **60 FPS**. The goggles are known to work at 60–100 fps. Other 16:9 sizes
@@ -193,7 +221,11 @@ stays within the protocol's 1023-byte limit.
 | `src/h264.c` | NAL parsing and filtering |
 | `src/plugin.c` | OBS output, encoder setup, Tools menu, hotkey, config |
 | `tools/goggles-send.c` | CLI sender |
-| `tests/` | Golden-packet protocol tests, plus a transport test against simulated goggles |
+| `app/common/stream.c` | App engine: x264 encoding at a steady frame rate, forced keyframes on reconnect |
+| `app/common/convert.c` | Screen image scaling and BGRA→NV12 conversion (Windows) |
+| `app/mac/main.m` | macOS app: AppKit UI, ScreenCaptureKit capture |
+| `app/win/main.c` | Windows app: Win32 UI, DXGI Desktop Duplication capture with cursor |
+| `tests/` | Golden-packet protocol tests, plus transport and app-engine tests against simulated goggles, and conversion tests |
 
 ## Credits
 
@@ -207,4 +239,5 @@ affiliated with DJI.
 
 ## License
 
-GPL-2.0-or-later, the same as OBS Studio, which this plugin links against.
+GPL-2.0-or-later, the same as OBS Studio (which the plugin links against) and
+x264 (which the app includes).

@@ -1,0 +1,21 @@
+Goggles Stream for Windows 10/11 (64-bit)
+Mirror your PC's screen to DJI Goggles 2 or Goggles Integra over USB.
+No OBS needed. GogglesStream.exe is a single file: no installer.
+
+Before the first use: install DJI's USB driver
+  Install DJI Assistant 2 (Consumer Drones Series) from dji.com once. It
+  installs the DJI USB driver Goggles Stream uses to talk to the goggles.
+  Close DJI Assistant 2 while streaming.
+
+Run
+  Double-click GogglesStream.exe. It isn't code-signed, so Windows
+  SmartScreen may warn the first time: More info > Run anyway.
+
+Use
+  1. Connect the goggles with a USB-A (PC) to USB-C (goggles) data cable.
+     USB-C to USB-C does not work.
+  2. On the goggles: More > DJI Virtual Flight.
+  3. In Goggles Stream, pick the display and press Start Streaming.
+
+The status turns green ("Streaming") once the goggles show your screen.
+Goggles 3 / N3 are not supported (DJI removed this USB input on them).
